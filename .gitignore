@@ -1,7 +1,7 @@
-  data/
-  data_esc50/
-  __pycache__/
-  .pytest_cache/
-  *.db
-  t1/
-  t4/
+data/
+data_esc50/
+__pycache__/
+.pytest_cache/
+*.db
+t1/
+t4/
