@@ -46,7 +46,7 @@ mean_rt60_error_s: 0.155
 
 ## A finding worth knowing
 
-Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses comes out consistently **higher** than the target (mean gap about 0.15 s). Sabine assumes a perfectly diffuse sound field, which shoebox image-source simulation doesn't produce. That's why the catalog stores both values and uses the **measured** RT60 as the label. Training on the target value would teach a model the wrong thing.
+Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses misses the target, by about 0.15 s on average (mean absolute error). It usually comes out longer, but not always: in the ESC-50 run below, 42 of the 50 rooms measured above the target and 8 below. Sabine assumes a perfectly diffuse sound field, which shoebox image-source simulation doesn't produce. That's why the catalog stores both values and uses the **measured** RT60 as the label. Training on the target value would teach a model the wrong thing.
 
 ## Ideas to extend
 
@@ -62,5 +62,5 @@ Ran on the ESC-50 environmental sound dataset (2,000 clips, 50 classes):
 
 - 200/200 clips passed QC
 - SNR error: 0.0 dB (noise scaled exactly to target)
-- Mean RT60 gap: 0.165 s, consistent with the 0.155 s gap on synthetic sources
+- Mean absolute RT60 error: 0.165 s, consistent with 0.155 s on synthetic sources
 - Room-level splits: 140 train / 24 val / 36 test
