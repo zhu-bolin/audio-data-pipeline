@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +17,21 @@ class SourceSignal:
     audio: np.ndarray  # mono float32, peak-normalized
     sr: int
     origin: str  # file path or generator description
+
+    @property
+    def recording(self) -> str:
+        return recording_id(self.name)
+
+
+# ESC-50 names its files fold-recording-take-class. 1-100210-A-36 and 1-100210-B-36 are two
+# pieces of the same recording.
+ESC50_NAME = re.compile(r"[1-5]-(\d+)-[A-Z]-\d+")
+
+
+def recording_id(name: str) -> str:
+    """Which original recording a file was cut from. Outside ESC-50, each file counts as its own."""
+    m = ESC50_NAME.fullmatch(name)
+    return m.group(1) if m else name
 
 
 def _normalize(x: np.ndarray, peak: float = 0.9) -> np.ndarray:

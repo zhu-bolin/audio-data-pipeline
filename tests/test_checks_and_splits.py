@@ -1,11 +1,12 @@
-"""Quality checks and the reflection limit."""
+"""Quality checks, the reflection limit, and keeping recordings apart."""
 import json
 
 import numpy as np
 import pytest
+import soundfile as sf
 from sqlalchemy import select
 
-from audiopipe import features, simulate
+from audiopipe import features, pipeline, simulate, sources
 from audiopipe.db import Clip, Run, get_session
 from audiopipe.pipeline import run
 
@@ -119,3 +120,44 @@ def test_the_default_run_is_the_same_dataset_as_before(tmp_path):
     assert [c.source.name for c in clips] == ["noise_bursts", "speechlike", "speechlike", "harmonic"]
     assert [c.azimuth_deg for c in clips] == [345.72, 267.4, 84.19, 322.55]
     assert [c.rt60_measured for c in clips] == pytest.approx([0.531, 0.538, 0.762, 0.741], abs=0.02)
+
+
+# ---------- keeping recordings apart ----------
+
+@pytest.fixture
+def esc50_like(tmp_path):
+    """20 files cut from 12 recordings, named the way ESC-50 names them."""
+    folder = tmp_path / "audio"
+    folder.mkdir()
+    rng = np.random.default_rng(0)
+    for r in range(12):
+        for take in "ABC"[: 1 + (r % 3 == 0) + (r % 3 == 1)]:
+            sf.write(folder / f"{1 + r % 5}-{1000 + r}-{take}-{r % 4}.wav", rng.normal(0, 0.1, SR), SR)
+    return folder
+
+
+def test_files_cut_from_one_recording_are_recognized():
+    assert sources.recording_id("1-100210-A-36") == sources.recording_id("1-100210-B-36") == "100210"
+    assert sources.recording_id("my_door_slam") == "my_door_slam"
+
+
+def test_no_recording_is_heard_in_two_splits(esc50_like, tmp_path):
+    s = run(out_dir=str(tmp_path / "out"), input_dir=str(esc50_like), n_rooms=16, clips_per_room=3, seed=0)
+    assert set(s["splits"]) == {"train", "val", "test"}
+    heard_in = {}
+    for clip in get_session(s["db_url"]).scalars(select(Clip)):
+        recording = clip.source.name.split("-")[1]
+        heard_in.setdefault(recording, set()).add(clip.split)
+    assert all(len(splits) == 1 for splits in heard_in.values()), heard_in
+    assert s["shared_recordings"] == 0
+
+
+def test_separating_recordings_drops_no_file(esc50_like):
+    srcs = sources.load_directory(esc50_like, SR, 1.0)
+    pools = pipeline.split_recordings(srcs, seed=0)
+    assert sorted(i for pool in pools.values() for i in pool) == list(range(len(srcs)))
+
+
+def test_too_few_recordings_is_an_error_not_an_empty_split(tmp_path):
+    with pytest.raises(SystemExit, match="--split-by room"):
+        run(out_dir=str(tmp_path), n_rooms=2, clips_per_room=1, split_by="room+recording")
