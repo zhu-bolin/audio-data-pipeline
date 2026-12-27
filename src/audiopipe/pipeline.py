@@ -2,12 +2,13 @@
 
 Usage:
     python -m audiopipe.pipeline --out data --n-rooms 20 --clips-per-room 3
-    python -m audiopipe.pipeline --input-dir path/to/ESC-50/audio --db-url postgresql://user:pw@localhost/audio
+    python -m audiopipe.pipeline --input-dir path/to/ESC-50/audio --db-url postgresql+psycopg2://user:pw@localhost/audio
 """
 
 from __future__ import annotations
 
 import argparse
+import math
 import time
 import multiprocessing as mp
 from pathlib import Path
@@ -24,6 +25,11 @@ def assign_split(room_index: int, seed: int) -> str:
     """Split by ROOM, not by clip, so the test set contains acoustic environments the model never saw."""
     r = np.random.default_rng([seed, room_index]).random()
     return "train" if r < 0.7 else "val" if r < 0.85 else "test"
+
+
+def _finite(value: float, digits: int) -> float | None:
+    """Rounded for the catalog, or None when a broken clip has no real value."""
+    return round(value, digits) if math.isfinite(value) else None
 
 
 def run(
@@ -108,23 +114,25 @@ def run(
         x = augment.apply_gain(x, gain)
         x, scale = augment.peak_limit(x)
 
-        issues = features.quality_checks(x, sr, n_len, x.shape[0])
+        issues = features.quality_checks(x, sr, n_len, spec.n_mics)
+        usable = x.size > 0 and bool(np.all(np.isfinite(x)))  # librosa refuses anything else
         clip = Clip(
             run_id=run_row.id, source_id=src_rows[si].id, room_id=room_row.id, split=split,
-            audio_path="", features_path="", n_channels=x.shape[0], array_type=spec.array_type,
+            audio_path="", features_path=None, n_channels=x.shape[0], array_type=spec.array_type,
             azimuth_deg=round(spec.azimuth_deg, 2), distance_m=round(spec.distance, 3),
-            rt60_measured=round(rt60_meas, 3), snr_target_db=round(snr_t, 2),
-            snr_achieved_db=round(snr_a, 2), noise_color=color, gain_db=round(gain, 2),
-            limiter_scale=round(scale, 4), stats=features.summary_stats(x, sr),
+            rt60_measured=_finite(rt60_meas, 3), snr_target_db=round(snr_t, 2),
+            snr_achieved_db=_finite(snr_a, 2), noise_color=color, gain_db=round(gain, 2),
+            limiter_scale=_finite(scale, 4), stats=features.summary_stats(x, sr) if usable else {},
             passed_qc=not issues, qc_issues=issues,
         )
         session.add(clip)
         session.flush()
         stem = f"run{run_row.id:03d}_clip{clip.id:05d}"
         clip.audio_path = str(out / "audio" / f"{stem}.wav")
-        clip.features_path = str(out / "features" / f"{stem}_logmel.npy")
         sf.write(clip.audio_path, x.T, sr, subtype="FLOAT")
-        np.save(clip.features_path, features.log_mel(x, sr))
+        if usable:
+            clip.features_path = str(out / "features" / f"{stem}_logmel.npy")
+            np.save(clip.features_path, features.log_mel(x, sr))
 
     session.commit()
     summary = report(session, run_row.id)
@@ -137,14 +145,15 @@ def run(
 def report(session, run_id: int) -> dict:
     q = select(Clip).where(Clip.run_id == run_id)
     clips = session.scalars(q).all()
-    snr_err = [abs(c.snr_achieved_db - c.snr_target_db) for c in clips]
+    snr_err = [abs(c.snr_achieved_db - c.snr_target_db) for c in clips if c.snr_achieved_db is not None]
     splits = dict(session.execute(
         select(Clip.split, func.count()).where(Clip.run_id == run_id).group_by(Clip.split)
     ).all())
     rooms = session.scalars(select(Room).where(Room.run_id == run_id)).all()
     rt_pairs = {}
     for c in clips:
-        rt_pairs.setdefault(c.room_id, []).append(c.rt60_measured)
+        if c.rt60_measured is not None:
+            rt_pairs.setdefault(c.room_id, []).append(c.rt60_measured)
     rt_err = [abs(np.mean(rt_pairs[r.id]) - r.rt60_target) for r in rooms if r.id in rt_pairs]
     return {
         "run_id": run_id,
@@ -152,8 +161,8 @@ def report(session, run_id: int) -> dict:
         "rooms": len(rooms),
         "passed_qc": sum(c.passed_qc for c in clips),
         "splits": splits,
-        "max_snr_error_db": round(max(snr_err), 3),
-        "mean_rt60_error_s": round(float(np.mean(rt_err)), 3),
+        "max_snr_error_db": round(max(snr_err, default=0.0), 3),
+        "mean_rt60_error_s": round(float(np.mean(rt_err)), 3) if rt_err else None,
     }
 
 

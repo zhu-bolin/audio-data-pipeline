@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 import pyroomacoustics as pra
 
+ARRAYS = {"circular4": 4, "linear4": 4}  # array type -> number of microphones
+
 
 @dataclass
 class RoomSpec:
@@ -14,7 +16,11 @@ class RoomSpec:
     rt60_target: float  # seconds
     mic_center: tuple[float, float, float]
     source_pos: tuple[float, float, float]
-    array_type: str  # "circular4" or "linear4"
+    array_type: str  # a key of ARRAYS
+
+    @property
+    def n_mics(self) -> int:
+        return ARRAYS[self.array_type]
 
     @property
     def distance(self) -> float:
@@ -45,7 +51,7 @@ def random_room(rng: np.random.Generator, rt60_range=(0.2, 0.8)) -> RoomSpec:
         rt60_target=round(float(rng.uniform(*rt60_range)), 3),
         mic_center=tuple(round(c, 3) for c in mic),
         source_pos=tuple(round(c, 3) for c in src),
-        array_type=str(rng.choice(["circular4", "linear4"])),
+        array_type=str(rng.choice(list(ARRAYS))),
     )
 
 
@@ -61,12 +67,12 @@ def move_source(spec: RoomSpec, rng: np.random.Generator, min_dist: float = 1.0)
 
 
 def mic_positions(spec: RoomSpec, spacing: float = 0.05) -> np.ndarray:
-    """3 x M microphone coordinates for a 4-mic array centered at spec.mic_center."""
+    """3 x M microphone coordinates for the array centered at spec.mic_center."""
     cx, cy, cz = spec.mic_center
     if spec.array_type == "circular4":
-        xy = pra.circular_2D_array(center=[cx, cy], M=4, phi0=0, radius=spacing)
+        xy = pra.circular_2D_array(center=[cx, cy], M=spec.n_mics, phi0=0, radius=spacing)
     else:
-        xy = pra.linear_2D_array(center=[cx, cy], M=4, phi=0, d=spacing)
+        xy = pra.linear_2D_array(center=[cx, cy], M=spec.n_mics, phi=0, d=spacing)
     return np.vstack([xy, np.full(xy.shape[1], cz)])
 
 

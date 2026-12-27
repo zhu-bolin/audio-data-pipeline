@@ -27,12 +27,18 @@ def summary_stats(x: np.ndarray, sr: int) -> dict:
 
 
 def quality_checks(x: np.ndarray, sr: int, expected_len: int, n_channels: int) -> list[str]:
-    """Return a list of problems; empty means the clip passed."""
+    """Return a list of problems; empty means the clip passed.
+
+    Take `n_channels` from the microphone array, not from the clip: a clip compared with
+    itself can't be missing a channel.
+    """
     problems = []
     if x.shape != (n_channels, expected_len):
         problems.append(f"shape {x.shape} != {(n_channels, expected_len)}")
+    if x.ndim != 2 or x.size == 0:
+        return problems
     if not np.all(np.isfinite(x)):
-        problems.append("non-finite samples")
+        return problems + ["non-finite samples"]  # the level checks below mean nothing on NaN
     if np.max(np.abs(x)) >= 1.0:
         problems.append("clipping")
     if np.max(np.abs(x)) < 1e-3:
