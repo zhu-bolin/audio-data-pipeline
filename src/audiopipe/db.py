@@ -61,19 +61,19 @@ class Clip(Base):
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"))
     split: Mapped[str] = mapped_column(String(10))  # train / val / test
     audio_path: Mapped[str] = mapped_column(String(500))
-    features_path: Mapped[str] = mapped_column(String(500))
+    features_path: Mapped[str | None] = mapped_column(String(500))  # None if the audio can't be analyzed
     n_channels: Mapped[int] = mapped_column(Integer)
     array_type: Mapped[str] = mapped_column(String(20))
     # Labels a model could learn to predict
     azimuth_deg: Mapped[float] = mapped_column(Float)
     distance_m: Mapped[float] = mapped_column(Float)
-    rt60_measured: Mapped[float] = mapped_column(Float)
+    rt60_measured: Mapped[float | None] = mapped_column(Float)
     # Augmentation parameters
     snr_target_db: Mapped[float] = mapped_column(Float)
-    snr_achieved_db: Mapped[float] = mapped_column(Float)
+    snr_achieved_db: Mapped[float | None] = mapped_column(Float)
     noise_color: Mapped[str] = mapped_column(String(10))
     gain_db: Mapped[float] = mapped_column(Float)
-    limiter_scale: Mapped[float] = mapped_column(Float)
+    limiter_scale: Mapped[float | None] = mapped_column(Float)
     # Descriptors and QC
     stats: Mapped[dict] = mapped_column(JSON)
     passed_qc: Mapped[bool] = mapped_column(Boolean)
