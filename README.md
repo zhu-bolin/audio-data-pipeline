@@ -50,7 +50,14 @@ mean_rt60_error_s: 0.159
 
 ## A finding worth knowing
 
-Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses misses the target, by about 0.15 s on average (mean absolute error). It usually comes out longer, but not always: in the ESC-50 run below, 42 of the 50 rooms measured above the target and 8 below. Sabine assumes a perfectly diffuse sound field, which shoebox image-source simulation doesn't produce. That's why the catalog stores both values and uses the **measured** RT60 as the label. Training on the target value would teach a model the wrong thing.
+Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses misses the target, by about 0.16 s on average (mean absolute error). In the ESC-50 run below, 42 of the 50 rooms measured above the target and 8 below. Two things pull in opposite directions:
+
+- **The formula makes the echoes too long.** Sabine assumes a perfectly diffuse sound field, which shoebox image-source simulation doesn't produce.
+- **The simulation makes some of them too short.** It stops after 40 reflections (`max_order` in `simulate.py`), and 38 of the 50 rooms need more than that to fade out. That includes 7 of the 8 rooms below the target. The eighth misses by 0.01 s.
+
+Rebuilding the same 50 rooms without that limit puts 48 above the target and 1 below, and the average miss grows to 0.30 s.
+
+The labels still match the audio, because each RT60 is measured from the impulse response that made the clip. That's why the catalog stores both values and uses the **measured** RT60 as the label. Training on the target value would teach a model the wrong thing. The clips themselves do fade sooner than they should in those 38 rooms, by 0.2 s on average.
 
 ## Ideas to extend
 
