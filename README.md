@@ -57,16 +57,16 @@ Example output (60 clips, 20 rooms, about 12 s on a laptop-class CPU):
  mean_rt60_error_s: 0.159
 ```
 
-`shared_recordings` counts recordings used in more than one split, and `rooms_cut_short` counts rooms that needed more reflections than the limit allows.
+`shared_recordings` counts recordings used in more than one split, `rooms_cut_short` counts rooms that needed more reflections than the limit allows, and `mean_rt60_error_s` is a mean absolute error.
 
 ## A finding worth knowing
 
-Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses misses the target, by about 0.16 s on average (mean absolute error). In the original ESC-50 run below, 42 of the 50 rooms measured above the target and 8 below. Two things pull in opposite directions:
+Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 measured from the simulated impulse responses misses it. In the original ESC-50 run below, the mean absolute error was 0.165 s, and 42 of the 50 rooms measured above the target and 8 below. Two things pull in opposite directions:
 
 - **The formula makes the echoes too long.** Sabine assumes a perfectly diffuse sound field, which shoebox image-source simulation doesn't produce.
 - **The simulation makes some of them too short.** By default it stops after 40 reflections, and 38 of the 50 rooms need more than that to fade out. That includes six of the eight rooms below the target. The other two miss by 0.01 s or less.
 
-The limit mostly hides the formula's error. `--max-order auto` simulates as many reflections as each room needs, and with it the average miss doubles to 0.32 s, with 49 of 50 rooms above the target.
+The limit mostly hides the formula's error. `--max-order auto` simulates as many reflections as each room needs, and with it the mean absolute error doubles to 0.32 s, with 49 of 50 rooms above the target.
 
 **It changes the label more than the sound.** With the same rooms, positions, recordings and noise, what the limit removes is about 41 dB quieter than the clip (median), and in 190 of 200 clips the added noise is louder than that. But RT60 is read from the full 60 dB of decay, so the measured value moves in 37 of the 50 rooms, by 0.26 s on average.
 
@@ -88,7 +88,7 @@ Three runs on the ESC-50 environmental sound dataset (2,000 clips, 50 classes). 
 | Dec 27, 2026 | 0.2.0 | up to 40 | 0.157 s | 42 / 8 | 0 of 183 | [file](results/esc50-limit-40.json) |
 | Dec 27, 2026 | 0.2.0 | as many as needed | 0.318 s | 49 / 1 | 0 of 183 | [file](results/esc50-no-limit.json) |
 
-- **The original run stays as it was.** It can be reproduced: the first version of the code with seed 0 gives the same 200 clips, labels and RT60 values.
+- **The original run stays as it was, shared recordings included.** Its rooms never cross the splits, but its recordings do, so it isn't free of train-test leakage. It can be reproduced: the first version of the code with seed 0 gives the same 200 clips, labels and RT60 values.
 - **The error isn't a quality score.** It says how far Sabine's formula lands from the simulated room.
 - **The two December runs differ only in the reflection limit.** They took 11 s and 37 s with two workers.
 
