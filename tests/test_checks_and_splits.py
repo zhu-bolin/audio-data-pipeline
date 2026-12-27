@@ -1,10 +1,12 @@
-"""Quality checks."""
+"""Quality checks and the reflection limit."""
+import json
+
 import numpy as np
 import pytest
 from sqlalchemy import select
 
 from audiopipe import features, simulate
-from audiopipe.db import Clip, get_session
+from audiopipe.db import Clip, Run, get_session
 from audiopipe.pipeline import run
 
 SR, N = 16000, 1600
@@ -80,3 +82,40 @@ def test_the_pipeline_records_non_finite_audio_instead_of_crashing(monkeypatch, 
     assert s["clips"] == 2 and s["passed_qc"] == 0
     clip = get_session(s["db_url"]).scalars(select(Clip)).first()
     assert clip.qc_issues == ["non-finite samples"] and clip.features_path is None
+
+
+# ---------- reflection limit ----------
+
+LIVELY = simulate.RoomSpec((3.0, 3.0, 2.5), 0.6, (1.0, 1.0, 1.0), (2.2, 2.2, 1.5), "circular4")
+
+
+def test_the_limit_cuts_the_echo_short_and_lifting_it_does_not():
+    click = np.zeros(N, dtype=np.float32)
+    click[0] = 1.0
+    needed = simulate.reflections_needed(LIVELY.rt60_target, LIVELY.dims)
+    assert needed > simulate.DEFAULT_MAX_ORDER
+    limited = simulate.simulate(click, SR, LIVELY)[1]
+    full = simulate.simulate(click, SR, LIVELY, max_order=None)[1]
+    beyond = simulate.simulate(click, SR, LIVELY, max_order=needed)[1]
+    assert limited < full - 0.05
+    assert beyond == full
+
+
+def test_a_run_says_how_it_was_made(tmp_path):
+    s = run(out_dir=str(tmp_path), n_rooms=2, clips_per_room=1, seed=1, max_order=12)
+    manifest = json.loads((tmp_path / "run001.json").read_text())
+    stored = get_session(s["db_url"]).scalars(select(Run)).one()
+    assert manifest["config"] == stored.config and manifest["seed"] == stored.seed == 1
+    assert stored.config["max_order"] == 12
+    assert stored.config["simulation_version"] == simulate.SIMULATION_VERSION
+    assert {"audiopipe", "pyroomacoustics", "numpy"} <= set(stored.config["versions"])
+    assert manifest["summary"]["rooms_cut_short"] == s["rooms_cut_short"] == 2
+
+
+def test_the_default_run_is_the_same_dataset_as_before(tmp_path):
+    """These values come from version 0.1.0. If they move, raise SIMULATION_VERSION."""
+    s = run(out_dir=str(tmp_path), n_rooms=2, clips_per_room=2, seed=3)
+    clips = get_session(s["db_url"]).scalars(select(Clip).order_by(Clip.id)).all()
+    assert [c.source.name for c in clips] == ["noise_bursts", "speechlike", "speechlike", "harmonic"]
+    assert [c.azimuth_deg for c in clips] == [345.72, 267.4, 84.19, 322.55]
+    assert [c.rt60_measured for c in clips] == pytest.approx([0.531, 0.538, 0.762, 0.741], abs=0.02)

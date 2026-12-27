@@ -8,16 +8,18 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import time
 import multiprocessing as mp
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 from sqlalchemy import func, select
 
-from . import augment, features, simulate, sources
+from . import __version__, augment, features, simulate, sources
 from .db import Clip, Room, Run, Source, get_session
 
 
@@ -44,6 +46,7 @@ def run(
     rt60_range: tuple[float, float] = (0.2, 0.8),
     seed: int = 0,
     workers: int = 1,
+    max_order: int | None = simulate.DEFAULT_MAX_ORDER,
 ) -> dict:
     t0 = time.time()
     out = Path(out_dir)
@@ -54,6 +57,8 @@ def run(
     config = dict(
         input_dir=input_dir, n_rooms=n_rooms, clips_per_room=clips_per_room, sr=sr,
         duration=duration, snr_range=list(snr_range), rt60_range=list(rt60_range),
+        max_order=max_order, simulation_version=simulate.SIMULATION_VERSION,
+        versions={"audiopipe": __version__, **{p: version(p) for p in ("pyroomacoustics", "numpy", "librosa")}},
     )
 
     srcs = sources.load_directory(input_dir, sr, duration) if input_dir else sources.synthesize(sr, duration, rng)
@@ -98,7 +103,7 @@ def run(
             ))
 
     # The slow part: room simulation, spread across worker processes.
-    jobs = [(srcs[p["si"]].audio, sr, p["spec"]) for p in plans]
+    jobs = [(srcs[p["si"]].audio, sr, p["spec"], max_order) for p in plans]
     if workers > 1:
         # "spawn" starts fresh worker processes, the same way Windows always does
         with mp.get_context("spawn").Pool(workers) as pool:
@@ -136,6 +141,10 @@ def run(
 
     session.commit()
     summary = report(session, run_row.id)
+    # A copy next to the audio, so the files still say how they were made without the database
+    manifest = {"seed": seed, "started_at": run_row.started_at.isoformat(timespec="seconds"),
+                "config": config, "summary": summary}
+    (out / f"run{run_row.id:03d}.json").write_text(json.dumps(manifest, indent=2) + "\n")
     summary["seconds"] = round(time.time() - t0, 1)
     summary["db_url"] = db_url
     session.close()
@@ -155,15 +164,22 @@ def report(session, run_id: int) -> dict:
         if c.rt60_measured is not None:
             rt_pairs.setdefault(c.room_id, []).append(c.rt60_measured)
     rt_err = [abs(np.mean(rt_pairs[r.id]) - r.rt60_target) for r in rooms if r.id in rt_pairs]
+    limit = session.get(Run, run_id).config.get("max_order", simulate.DEFAULT_MAX_ORDER)
+    needed = [simulate.reflections_needed(r.rt60_target, (r.dim_x, r.dim_y, r.dim_z)) for r in rooms]
     return {
         "run_id": run_id,
         "clips": len(clips),
         "rooms": len(rooms),
         "passed_qc": sum(c.passed_qc for c in clips),
         "splits": splits,
+        "rooms_cut_short": 0 if limit is None else sum(n > limit for n in needed),
         "max_snr_error_db": round(max(snr_err, default=0.0), 3),
         "mean_rt60_error_s": round(float(np.mean(rt_err)), 3) if rt_err else None,
     }
+
+
+def _max_order(text: str) -> int | None:
+    return None if text == "auto" else int(text)
 
 
 def main():
@@ -175,8 +191,11 @@ def main():
     p.add_argument("--clips-per-room", type=int, default=3)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=1, help="Processes for room simulation")
+    p.add_argument("--max-order", type=_max_order, default=simulate.DEFAULT_MAX_ORDER,
+                   help="Reflections to simulate per room, or 'auto' for as many as each room needs")
     a = p.parse_args()
-    s = run(a.out, a.db_url, a.input_dir, a.n_rooms, a.clips_per_room, seed=a.seed, workers=a.workers)
+    s = run(a.out, a.db_url, a.input_dir, a.n_rooms, a.clips_per_room, seed=a.seed, workers=a.workers,
+            max_order=a.max_order)
     for k, v in s.items():
         print(f"{k:>18}: {v}")
 

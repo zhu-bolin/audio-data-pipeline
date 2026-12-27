@@ -9,6 +9,14 @@ import pyroomacoustics as pra
 
 ARRAYS = {"circular4": 4, "linear4": 4}  # array type -> number of microphones
 
+# Goes up whenever the same seed and settings would give different audio.
+#   1: first version (Oct 2026), random draws mixed in with the simulation
+#   2: every random draw made up front, so the number of workers doesn't matter
+SIMULATION_VERSION = 2
+
+# Reflections simulated before the echo is cut off. None means as many as each room needs.
+DEFAULT_MAX_ORDER = 40
+
 
 @dataclass
 class RoomSpec:
@@ -66,6 +74,11 @@ def move_source(spec: RoomSpec, rng: np.random.Generator, min_dist: float = 1.0)
                     tuple(round(c, 3) for c in src), spec.array_type)
 
 
+def reflections_needed(rt60_target: float, dims: tuple[float, float, float]) -> int:
+    """How many reflections it takes for a room's echo to fade out by itself."""
+    return pra.inverse_sabine(rt60_target, dims)[1]
+
+
 def mic_positions(spec: RoomSpec, spacing: float = 0.05) -> np.ndarray:
     """3 x M microphone coordinates for the array centered at spec.mic_center."""
     cx, cy, cz = spec.mic_center
@@ -76,11 +89,17 @@ def mic_positions(spec: RoomSpec, spacing: float = 0.05) -> np.ndarray:
     return np.vstack([xy, np.full(xy.shape[1], cz)])
 
 
-def simulate(signal: np.ndarray, sr: int, spec: RoomSpec) -> tuple[np.ndarray, float]:
-    """Return (multichannel reverberant audio [M, N], measured RT60 in seconds)."""
-    absorption, max_order = pra.inverse_sabine(spec.rt60_target, spec.dims)
+def simulate(signal: np.ndarray, sr: int, spec: RoomSpec,
+             max_order: int | None = DEFAULT_MAX_ORDER) -> tuple[np.ndarray, float]:
+    """Return (multichannel reverberant audio [M, N], measured RT60 in seconds).
+
+    A room that needs more reflections than `max_order` has the end of its echo cut off,
+    which makes the measured RT60 shorter than the room would really give.
+    """
+    absorption, needed = pra.inverse_sabine(spec.rt60_target, spec.dims)
     room = pra.ShoeBox(
-        spec.dims, fs=sr, materials=pra.Material(absorption), max_order=min(max_order, 40)
+        spec.dims, fs=sr, materials=pra.Material(absorption),
+        max_order=needed if max_order is None else min(needed, max_order),
     )
     room.add_source(spec.source_pos, signal=signal)
     room.add_microphone_array(mic_positions(spec))
