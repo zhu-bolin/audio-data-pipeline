@@ -32,8 +32,12 @@ With your own recordings and PostgreSQL:
 
 ```bash
 PYTHONPATH=src python -m audiopipe.pipeline --input-dir ~/datasets/ESC-50/audio \
-  --db-url postgresql://user:password@localhost/audio --n-rooms 200
+  --db-url postgresql+psycopg2://user:password@localhost/audio --n-rooms 200 --workers 4
 ```
+
+Keep the `+psycopg2` part. `requirements.txt` installs psycopg2, but SQLAlchemy 2.1 looks for psycopg 3 without it. `--workers` simulates rooms in several processes, and the same seed gives the same clips with any number of them.
+
+The early history holds generated audio, so a full clone is about 250 MB. `git clone --depth 1` skips it.
 
 Example output (60 clips, 20 rooms, about 12 s on a laptop-class CPU):
 
@@ -41,7 +45,7 @@ Example output (60 clips, 20 rooms, about 12 s on a laptop-class CPU):
  clips: 60   rooms: 20   passed_qc: 60
 splits: {'train': 42, 'val': 6, 'test': 12}
 max_snr_error_db: 0.0
-mean_rt60_error_s: 0.155
+mean_rt60_error_s: 0.159
 ```
 
 ## A finding worth knowing
@@ -53,7 +57,6 @@ Rooms are configured with Sabine's formula to hit a target RT60, but the RT60 me
 - Snowflake or S3 backends for the catalog and audio files
 - Real room impulse responses (e.g. from public RIR datasets) alongside simulated ones
 - A small baseline model: predict azimuth from the log-mel features of the 4 channels
-- Parallel simulation with `multiprocessing` for large runs
 
 ## Results on ESC-50
 
