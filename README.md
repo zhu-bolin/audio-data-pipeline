@@ -12,13 +12,13 @@ dry sources ──► room simulation ──► augmentation ──► QC + feat
 ## What it does
 
 - **Sources.** Loads any folder of recordings (ESC-50, UrbanSound8K, LibriSpeech), or generates four synthetic test signals (harmonic tone, log sweep, noise bursts, speech-like modulated noise) so it runs with no downloads.
-- **Room simulation.** Samples realistic shoebox rooms (3–10 m, RT60 0.2–0.8 s), places a 4-mic circular or linear array at table height and a talker at least 1 m away, and simulates reverberant multichannel audio with the image source method.
+- **Room simulation.** Samples box-shaped rooms (3–10 m by 3–8 m, 2.5–3.5 m high, target RT60 0.2–0.8 s), places a 4-mic circular or linear array at table height and a talker at least 1 m away, and simulates reverberant multichannel audio with the image source method.
 - **Labels.** Each clip records direction of arrival (azimuth), source distance, and **measured** RT60, which are the targets for tasks like source localization, dereverberation, and room-acoustics estimation.
 - **Augmentation.** Adds white, pink, or brown noise scaled to an exact target SNR (0–30 dB), applies random gain, and peak-limits to prevent clipping. Every parameter is stored.
-- **Quality control.** Flags wrong shape, non-finite samples, clipping, near-silence, and dead channels.
+- **Quality control.** Flags clips with the wrong length, non-finite samples, clipping, near-silence, or a dead channel. It wouldn't notice a missing channel, because it compares the channel count with the clip itself.
 - **Catalog.** SQLAlchemy models (`runs`, `sources`, `rooms`, `clips`) work unchanged on PostgreSQL or SQLite, so you can query the dataset ("train clips with SNR < 10 dB in rooms with RT60 > 0.5 s").
-- **Leakage-safe splits.** Train/val/test is assigned **per room**, not per clip, so test rooms are acoustic environments the model never saw.
-- **Reproducibility.** One seed drives everything; the run's config is stored with its clips.
+- **Splits by room.** Train/val/test is assigned **per room**, not per clip, so test rooms are acoustic environments the model never saw. Recordings aren't kept apart, so one can turn up in two splits, in different rooms.
+- **Reproducibility.** One seed drives everything, and the run's config is stored with its clips. This holds within one version of the code: adding `--workers` changed the order of the random draws, so the same seed gives different rooms than it did before.
 
 ## Run it
 
@@ -67,10 +67,15 @@ The labels still match the audio, because each RT60 is measured from the impulse
 
 ## Results on ESC-50
 
-Ran on the ESC-50 environmental sound dataset (2,000 clips, 50 classes):
-50 rooms × 4 clips = 200 multichannel clips in 30.5 s on a Windows laptop.
+Ran on the ESC-50 environmental sound dataset (2,000 clips, 50 classes) with the first version of the code, on Oct 25, 2026:
+50 rooms × 4 clips = 200 multichannel clips, 2 s each at 16 kHz, in 30.5 s on a Windows laptop.
 
 - 200/200 clips passed QC
 - SNR error: 0.0 dB (noise scaled exactly to target)
-- Mean absolute RT60 error: 0.165 s, consistent with 0.155 s on synthetic sources
+- Mean absolute RT60 error: 0.165 s, close to the 0.155 s that version gave on synthetic sources
 - Room-level splits: 140 train / 24 val / 36 test
+- 6 of the 192 recordings used ended up in more than one split
+
+The current version draws different rooms from the same seed, with a 0.157 s error.
+
+[ESC-50](https://github.com/karolpiczak/ESC-50) is by Karol J. Piczak, CC BY-NC 3.0. The repo doesn't include it, but early commits hold clips made from it.
